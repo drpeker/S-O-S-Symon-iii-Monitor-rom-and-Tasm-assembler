@@ -1,0 +1,26 @@
+{
+    "version": "2.0.0",
+    "tasks": [
+        {
+            "label": "Assemble Z80 with TASM",
+            "type": "process",
+            "command": "tasm",
+            "args": [
+                "-65",                               
+                "-b",                                
+                "${file}",                           
+                "${fileBasenameNoExtension}.obj",    
+                "${fileBasenameNoExtension}.lst"     
+            ],
+            "group": {
+                "kind": "build",
+                "isDefault": true
+            },
+            "presentation": {
+                "reveal": "always",
+                "panel": "shared"
+            },
+            "problemMatcher": []
+        }
+    ]
+}

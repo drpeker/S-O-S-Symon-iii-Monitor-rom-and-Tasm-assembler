@@ -1,0 +1,278 @@
+0001   0000             ;		  
+0002   0000             ; EWoz Monitor KIM monitor version
+0003   0000             ; Hans Otten, 2024
+0004   0000             ;
+0005   0000             ; Modified to work on the KIM-1
+0006   0000             ;
+0007   0000             ; Idea and this version by Ronny Ribeiro, placed in the unused space in KIM tape ROM at $1AA0
+0008   0000             ; X command returns to KIM monitor
+0009   0000             ;
+0010   0000             ; Based upon a version by Jim McClanahan, W4JBM, April 2021
+0011   0000             ;
+0012   0000             ; Based on EWoz 1.0 by fsafstrom, March 2007. Relevant notes from original:
+0013   0000             ;
+0014   0000             ; The EWoz 1.0 is just the good old Woz mon with a few improvements and extensions so to say.
+0015   0000             ;
+0016   0000             ; It prints a small welcome message when started.
+0017   0000             ; All key strokes are converted to uppercase.
+0018   0000             ; The backspace works so the _ is no longer needed.
+0019   0000             ; When you run a program, it's called with an JSR so if the program ends
+0020   0000             ;   with an RTS, you will be taken back to the monitor.
+0021   0000             ;
+0022   0000             ; Also incorporated some changes from the Glitch Works and TangentDelta
+0023   0000             ; version created for the R65x1Q SBC.
+0024   0000             ;
+0025   0000             ; Notes for this version (1.0P as in 'PAL-1'):
+0026   0000             ;
+0027   0000             ; Currently designed to load into RAM.
+0028   0000             ; Makes use of I/O routines in the KIM-1's ROM.
+0029   0000             ; May clobber Page Zero locations used by other applications, so you should
+0030   0000             ;   probably cold start anything else like the original monitor.
+0031   0000             ; By default, the original KIM-1 echoes all input. This uses a hardware 'trick'
+0032   0000             ;   to add some flexibility, but it is still limited to 'blocking' input. In
+0033   0000             ;   other words, there is no way to check if a key has been pressed--instead you
+0034   0000             ;   go to read a key and wait until one is pressed before returning.
+0035   0000             ;		  
+0036   0000             ; KIM-1 monitor
+0037   0000             ;		  
+0038   0000             KIMMON	= 	$1C4F  				; KIM ROM monitor start
+0039   0000             OUTCH	=	$1EA0				; KIM output character 		  
+0040   0000             GETCH	=	$1E5A				; KIM get character		
+0041   0000             ;
+0042   0000             ; KIM Hardware addresses used
+0043   0000             ;
+0044   0000             SBD   	= 	$1742     			; KIM-1 RIOT B Data Register
+0045   0000             ; 
+0046   0000             ; Keys and Characters
+0047   0000             ;
+0048   0000             BS		= 	$08					; Backspace
+0049   0000             LF		= 	$0A					; Line Feed
+0050   0000             CR		=	$0D					; Carriage Return
+0051   0000             ESC		= 	$1B					; Escape
+0052   0000             FF		= 	$0C					; Form feed 
+0053   0000             SPC		= 	' '					; Space
+0054   0000             DOT		= 	'.'					; Period
+0055   0000             COLON	= 	':'					; Colon  
+0056   0000             BACKSL	= 	$5C					; back slash 
+0057   0000              
+0058   0000             ; eWoz Page Zero Usage
+0059   0000             ; 
+0060   0000             XAML	= 	$30				; start at free space in upper zero page
+0061   0000             XAMH	= 	XAML + 1
+0062   0000             STL		= 	XAMH + 1
+0063   0000             STH		= 	STL + 1
+0064   0000             L		= 	STH + 1
+0065   0000             H		= 	L + 1
+0066   0000             YSAV	= 	H + 1
+0067   0000             MODE	= 	YSAV + 1
+0068   0000             COUNTR	= 	MODE + 1
+0069   0000             SADDR   = 	COUNTR+1  					  
+0070   0000             
+0071   0000             ;
+0072   0000             ; input buffer
+0073   0000             ;
+0074   0000             IN		= 	$0300
+0075   0000             
+0076   1AA0             		.ORG $1AA0
+0077   1AA0             
+0078   1AA0 D8          START 		CLD					; Clear decimal			
+0079   1AA1 A2 FF            		LDX 	#$FF		; Clear stack
+0080   1AA3 9A               		TXS
+0081   1AA4 A9 1B       SFTRST		LDA 	#ESC		; Load Escape key
+0082   1AA6 C9 08       NOTCR		CMP 	#BS			; was it backspace?
+0083   1AA8 F0 16            		BEQ 	BCKSPC
+0084   1AAA C9 1B            		CMP 	#ESC		; escape?
+0085   1AAC F0 03            		BEQ 	ESCAPE
+0086   1AAE C8               		INY					; increment buffer index
+0087   1AAF 10 1C            		BPL 	NXTCHR		; buffer > 127?
+0088   1AB1 A9 0C       ESCAPE		LDA 	#FF			; clear screen
+0089   1AB3 20 A6 1B         		JSR 	ECHO		
+0090   1AB6 A9 5C            		LDA 	#BACKSL		; show \
+0091   1AB8 20 A6 1B         		JSR 	ECHO
+0092   1ABB 20 D6 1B    GETLIN		JSR 	OUTCRLF		; print CRLF
+0093   1ABE A0 01            		LDY 	#$01		; initialize buffer index
+0094   1AC0 88          BCKSPC		DEY					; backspacing
+0095   1AC1 30 F8            		BMI 	GETLIN		; too far start again
+0096   1AC3 A9 20            		LDA 	#SPC		; overwrite 
+0097   1AC5 20 A6 1B         		JSR 	ECHO
+0098   1AC8 A9 08            		LDA 	#BS			; and BS again
+0099   1ACA 20 A6 1B         		JSR 	ECHO
+0100   1ACD 20 B8 1B    NXTCHR		JSR 	GETKEY		; get next char
+0101   1AD0 C9 60            		CMP 	#$60
+0102   1AD2 30 02            		BMI 	CNVRT
+0103   1AD4 29 5F            		AND 	#$5F		; convert to uppercase
+0104   1AD6 99 00 03    CNVRT		STA 	IN,Y		; add to buffer
+0105   1AD9 20 A6 1B         		JSR 	ECHO		; and show on screen
+0106   1ADC C9 0D            		CMP 	#CR			; CR?
+0107   1ADE D0 C6            		BNE 	NOTCR
+0108   1AE0 A0 FF            		LDY 	#$FF		; reset text index
+0109   1AE2 A9 00            		LDA 	#$00
+0110   1AE4 AA               		TAX
+0111   1AE5 0A          SETSTR		ASL 	A
+0112   1AE6 85 37       SETMOD		STA 	MODE
+0113   1AE8 C8          BLSKIP		INY
+0114   1AE9 B9 00 03    NXTITM		LDA 	IN,Y
+0115   1AEC C9 0D            		CMP 	#CR			; CR?
+0116   1AEE F0 CB            		BEQ GETLIN
+0117   1AF0 C9 2E            		CMP 	#DOT		; . ?
+0118   1AF2 90 F4            		BCC 	BLSKIP
+0119   1AF4 F0 F0            		BEQ 	SETMOD
+0120   1AF6 C9 3A            		CMP 	#COLON		; : ?
+0121   1AF8 F0 EB            		BEQ 	SETSTR		; store mode
+0122   1AFA C9 52            		CMP 	#'R'		; R?
+0123   1AFC F0 34            		BEQ 	RUN			; run user program
+0124   1AFE C9 58            		CMP 	#'X'		; X? 
+0125   1B00 F0 2D            		BEQ 	XKIM		; back to KIM monitor
+0126   1B02 86 34            		STX 	L			; clear L H
+0127   1B04 86 35            		STX 	H
+0128   1B06 84 36            		STY 	YSAV
+0129   1B08 B9 00 03    NXTHEX		LDA 	IN,Y
+0130   1B0B 49 30            		EOR 	#$30		; map digits 0-9
+0131   1B0D C9 0A            		CMP 	#$0A		; digit?
+0132   1B0F 90 06            		BCC 	DIG
+0133   1B11 69 88            		ADC 	#$88		; map letter A_F to FA - FF
+0134   1B13 C9 FA            		CMP 	#$FA		; hex character?
+0135   1B15 90 11            		BCC 	NOTHEX		; not hex
+0136   1B17 0A          DIG			ASL 	A
+0137   1B18 0A               		ASL 	A			; hex digit to MSD of A
+0138   1B19 0A               		ASL 	A
+0139   1B1A 0A               		ASL 	A
+0140   1B1B A2 04            		LDX 	#$04		; shift count
+0141   1B1D 0A          HEXSFT		ASL 	A			; hex digit left MSB to carry
+0142   1B1E 26 34            		ROL 	L
+0143   1B20 26 35            		ROL 	H			; rotate in LSD MSD
+0144   1B22 CA               		DEX
+0145   1B23 D0 F8            		BNE 	HEXSFT
+0146   1B25 C8               		INY
+0147   1B26 D0 E0            		BNE 	NXTHEX		; loop 4
+0148   1B28 C4 36       NOTHEX		CPY 	YSAV
+0149   1B2A D0 0F            		BNE 	NOESC
+0150   1B2C 4C A4 1A         		JMP 	SFTRST		; reset EWOZ
+0151   1B2F 4C 4F 1C    XKIM		JMP 	KIMMON		; Start KIM monitor
+0152   1B32 20 38 1B    RUN			JSR 	RUNU	
+0153   1B35 4C A4 1A         		JMP 	SFTRST
+0154   1B38 6C 30 00    RUNU		JMP 	(XAML)
+0155   1B3B             ;
+0156   1B3B 24 37       NOESC		BIT 	MODE		; test MODE
+0157   1B3D 50 0D            		BVC 	NOTSTR		; bit 6 = 0 for stoe, 1 for XAM and block XAM
+0158   1B3F A5 34            		LDA 	L
+0159   1B41 81 32            		STA 	(STL,X)		; current store address
+0160   1B43 E6 32            		INC 	STL	
+0161   1B45 D0 A2            		BNE 	NXTITM		; next item
+0162   1B47 E6 33            		INC 	STH
+0163   1B49 4C E9 1A    TONXIT		JMP 	NXTITM
+0164   1B4C             ;
+0165   1B4C A5 37       NOTSTR		LDA 	MODE
+0166   1B4E C9 2E            		CMP 	#DOT
+0167   1B50 F0 29            		BEQ 	XAMNXT
+0168   1B52 A2 02            		LDX 	#$02
+0169   1B54 B5 33       SETADR		LDA 	L-1,X		; copy hex data store index
+0170   1B56 95 31            		STA 	STL-1,X
+0171   1B58 95 2F            		STA 	XAML-1,X
+0172   1B5A CA               		DEX					; next 2 bytes
+0173   1B5B D0 F7            		BNE 	SETADR
+0174   1B5D D0 12       NXTPRN		BNE 	PRDATA
+0175   1B5F 20 D6 1B         		JSR 	OUTCRLF
+0176   1B62 A5 31            		LDA 	XAMH		; output in hex data
+0177   1B64 20 93 1B         		JSR 	PRBYTE
+0178   1B67 A5 30            		LDA 	XAML
+0179   1B69 20 93 1B         		JSR 	PRBYTE
+0180   1B6C A9 3A            		LDA 	#COLON
+0181   1B6E 20 A6 1B         		JSR 	ECHO
+0182   1B71 A9 20       PRDATA		LDA 	#SPC
+0183   1B73 20 A6 1B         		JSR 	ECHO
+0184   1B76 A1 30            		LDA 	(XAML,X)	; output hex
+0185   1B78 20 93 1B         		JSR 	PRBYTE
+0186   1B7B 86 37       XAMNXT		STX 	MODE
+0187   1B7D A5 30            		LDA 	XAML		; compare index
+0188   1B7F C5 34            		CMP L
+0189   1B81 A5 31            		LDA XAMH
+0190   1B83 E5 35            		SBC H
+0191   1B85 B0 C2            		BCS TONXIT
+0192   1B87 E6 30            		INC XAML
+0193   1B89 D0 02            		BNE MD8CHK			; increment examine index
+0194   1B8B E6 31            		INC $31
+0195   1B8D A5 30       MD8CHK		LDA $30
+0196   1B8F 29 0F            		AND #$0F
+0197   1B91 10 CA            		BPL NXTPRN
+0198   1B93 48          PRBYTE		PHA					; save A for LSD
+0199   1B94 4A               		LSR A
+0200   1B95 4A               		LSR A
+0201   1B96 4A               		LSR A
+0202   1B97 4A               		LSR A
+0203   1B98 20 9C 1B         		JSR PRHEX			; ouput hex digit			
+0204   1B9B 68               		PLA
+0205   1B9C 29 0F       PRHEX		AND #$0F
+0206   1B9E 09 30            		ORA #'0'
+0207   1BA0 C9 3A            		CMP #$3A			; digit?
+0208   1BA2 90 02            		BCC ECHO
+0209   1BA4 69 06            		ADC #$06			; offset for hex char
+0210   1BA6 85 39       ECHO		STA SADDR
+0211   1BA8 98               		TYA
+0212   1BA9 85 3A            		STA SADDR+1
+0213   1BAB A5 39            		LDA SADDR
+0214   1BAD 29 7F            		AND #$7F
+0215   1BAF 20 A0 1E         		JSR OUTCH			; strip upper bit
+0216   1BB2 A5 3A            		LDA SADDR+1
+0217   1BB4 A8               		TAY
+0218   1BB5 A5 39            		LDA SADDR
+0219   1BB7 60               		RTS
+0220   1BB8             ;
+0221   1BB8             ;	KIM-1 GETCH routine with echo suppression
+0222   1BB8             ;			
+0223   1BB8             			
+0224   1BB8 98          GETKEY		TYA
+0225   1BB9 85 3A            		STA SADDR+1			; save Y
+0226   1BBB AD 42 17         		LDA SBD				; mask lowbit
+0227   1BBE 29 FE            		AND #$FE			
+0228   1BC0 8D 42 17         		STA SBD			 	; set echo port to block
+0229   1BC3 20 5A 1E         		JSR GETCH			; KIM GETCH in A, Y changed
+0230   1BC6 85 39            		STA SADDR
+0231   1BC8 AD 42 17         		LDA SBD				; clear echo port
+0232   1BCB 09 01            		ORA #$01
+0233   1BCD 8D 42 17         		STA SBD
+0234   1BD0 A5 3A            		LDA SADDR+1			; restore Y
+0235   1BD2 A8               		TAY
+0236   1BD3 A5 39            		LDA SADDR			; restore read character
+0237   1BD5 60               		RTS
+0238   1BD6             ;
+0239   1BD6             ; Print CR and LF 
+0240   1BD6             ;
+0241   1BD6 98          OUTCRLF		TYA					; print CRLF. saves Y
+0242   1BD7 85 3A            		STA SADDR+1			; save Y
+0243   1BD9 A9 0D            		LDA #CR
+0244   1BDB 20 A0 1E         		JSR OUTCH
+0245   1BDE A9 0A            		LDA #LF
+0246   1BE0 20 A0 1E         		JSR OUTCH
+0247   1BE3 A5 3A            		LDA SADDR+1			; restore Y
+0248   1BE5 A8               		TAY
+0249   1BE6 60               		RTS
+0250   1BE7             			
+0251   1BE7             			.END
+
+ADDR  00 01 02 03 04 05 06 07 08 09 0A 0B 0C 0D 0E 0F
+-----------------------------------------------------
+1AA0  D8 A2 FF 9A A9 1B C9 08 F0 16 C9 1B F0 03 C8 10
+1AB0  1C A9 0C 20 A6 1B A9 5C 20 A6 1B 20 D6 1B A0 01
+1AC0  88 30 F8 A9 20 20 A6 1B A9 08 20 A6 1B 20 B8 1B
+1AD0  C9 60 30 02 29 5F 99 00 03 20 A6 1B C9 0D D0 C6
+1AE0  A0 FF A9 00 AA 0A 85 37 C8 B9 00 03 C9 0D F0 CB
+1AF0  C9 2E 90 F4 F0 F0 C9 3A F0 EB C9 52 F0 34 C9 58
+1B00  F0 2D 86 34 86 35 84 36 B9 00 03 49 30 C9 0A 90
+1B10  06 69 88 C9 FA 90 11 0A 0A 0A 0A A2 04 0A 26 34
+1B20  26 35 CA D0 F8 C8 D0 E0 C4 36 D0 0F 4C A4 1A 4C
+1B30  4F 1C 20 38 1B 4C A4 1A 6C 30 00 24 37 50 0D A5
+1B40  34 81 32 E6 32 D0 A2 E6 33 4C E9 1A A5 37 C9 2E
+1B50  F0 29 A2 02 B5 33 95 31 95 2F CA D0 F7 D0 12 20
+1B60  D6 1B A5 31 20 93 1B A5 30 20 93 1B A9 3A 20 A6
+1B70  1B A9 20 20 A6 1B A1 30 20 93 1B 86 37 A5 30 C5
+1B80  34 A5 31 E5 35 B0 C2 E6 30 D0 02 E6 31 A5 30 29
+1B90  0F 10 CA 48 4A 4A 4A 4A 20 9C 1B 68 29 0F 09 30
+1BA0  C9 3A 90 02 69 06 85 39 98 85 3A A5 39 29 7F 20
+1BB0  A0 1E A5 3A A8 A5 39 60 98 85 3A AD 42 17 29 FE
+1BC0  8D 42 17 20 5A 1E 85 39 AD 42 17 09 01 8D 42 17
+1BD0  A5 3A A8 A5 39 60 98 85 3A A9 0D 20 A0 1E A9 0A
+1BE0  20 A0 1E A5 3A A8 60 00 00 00 00 00 00 00 00 00
+
+
+tasm: Number of errors = 0
